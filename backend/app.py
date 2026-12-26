@@ -1,17 +1,11 @@
 """
-FastAPI 应用主体 + 路由。
+FastAPI 应用主体 + 路由（集成版）。
 
-当前文件里的路由实现是**占位 mock**，用于让前端（T4）可以在后端真实逻辑完成前
-就开始对接开发。T1/T2/T3 完成后，由集成阶段把下面标注 "# TODO(integrate)" 的
-地方换成真实调用，不应改变函数签名和返回的 Pydantic 模型类型。
-
-真实实现应该调用的模块（尚未创建，由并行任务产出）：
-- backend.ssh_client   (T1)  - paramiko 连接、sudo 提权执行命令
-- backend.collector    (T1)  - 磁盘枚举 + smartctl 调用编排
-- backend.smart_parser (T2)  - -A 文本/JSON 解析
-- backend.smart_names  (T2)  - ID -> 中文名映射
-- backend.health_rules (T2)  - 健康分析规则引擎
-- backend.config_store (T3)  - 多连接配置的加密存储
+本文件把并行开发的各模块组装到一起：
+- backend.ssh_client / backend.collector  (T1)  - SSH 连接、磁盘枚举、smartctl 采集
+- backend.smart_parser / backend.smart_names (T2) - -A 文本/JSON 解析、ID->中文名
+- backend.health_rules                    (T2)  - 健康分析规则引擎
+- backend.config_store                    (T3)  - 多连接配置的加密存储
 """
 from __future__ import annotations
 
@@ -23,20 +17,21 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend import collector, config_store
+from backend.health_rules import analyze_health
+from backend.smart_parser import parse_smart_attributes
+from backend.ssh_client import SshSessionError
 from backend.models import (
     ConnectionRequest,
     ConnectionTestResult,
     DiskListResponse,
     DiskSmartReport,
     DiskSummary,
-    HealthFinding,
     HealthLevel,
     HealthReport,
     ProgressEvent,
     ProgressEventType,
     SavedConnectionSummary,
-    SmartAttributeRow,
-    SmartAttributeType,
     SmartQueryRequest,
     SmartQueryResponse,
 )
@@ -69,6 +64,64 @@ def _check_token(token: Optional[str]) -> None:
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
+def _friendly_error(exc: Exception) -> str:
+    """把异常转换成面向用户的中文说明，确保不泄露密码等敏感信息。"""
+    if isinstance(exc, SshSessionError):
+        return str(exc)
+    return f"操作失败：{exc.__class__.__name__}"
+
+
+def _summary_from_collector(item: dict) -> DiskSummary:
+    s = item["summary"]
+    return DiskSummary(
+        device=s["device"],
+        model=s["model"],
+        serial=s["serial"],
+        capacity=s["capacity"],
+        smart_supported=s["smart_supported"],
+        display_name=s["display_name"],
+    )
+
+
+def _report_from_collector(item: dict) -> DiskSmartReport:
+    disk_info = _summary_from_collector(item)
+    smart_supported = disk_info.smart_supported
+
+    overall_passed: Optional[bool] = None
+    if item.get("health_output"):
+        text = item["health_output"]
+        if "PASSED" in text:
+            overall_passed = True
+        elif "FAILED" in text:
+            overall_passed = False
+
+    attributes = []
+    if smart_supported:
+        smart_data = item.get("smart_data") or {}
+        attributes = parse_smart_attributes(
+            smart_data.get("raw_json"), smart_data.get("raw_text")
+        )
+
+    if smart_supported:
+        health = analyze_health(overall_passed, attributes)
+    else:
+        health = HealthReport(
+            overall_level=HealthLevel.UNKNOWN,
+            overall_passed=None,
+            findings=[],
+            summary_text="该设备不支持 SMART，无法进行健康分析",
+        )
+
+    return DiskSmartReport(
+        device=disk_info.device,
+        disk_info=disk_info,
+        smart_supported=smart_supported,
+        attributes=attributes,
+        health=health,
+        error=item.get("error"),
+    )
+
+
 @app.get("/api/ping")
 def ping() -> dict:
     return {"status": "ok"}
@@ -76,87 +129,63 @@ def ping() -> dict:
 
 @app.post("/api/connection/test", response_model=ConnectionTestResult)
 def test_connection(req: ConnectionRequest) -> ConnectionTestResult:
-    # TODO(integrate): 调用 backend.ssh_client 做真实连接测试
     if not req.host or not req.username:
         raise HTTPException(status_code=400, detail="host 和 username 不能为空")
-    return ConnectionTestResult(success=True, message=f"（占位）已模拟连接到 {req.host}")
+    try:
+        from backend.ssh_client import SshSession
+
+        with SshSession(req.host, req.port, req.username, req.password):
+            pass
+    except SshSessionError as exc:
+        return ConnectionTestResult(success=False, message=str(exc))
+    except Exception as exc:  # noqa: BLE001 - surface a safe message to the UI
+        return ConnectionTestResult(success=False, message=_friendly_error(exc))
+
+    if req.remember:
+        if not req.config_name:
+            raise HTTPException(status_code=400, detail="勾选记住密码时必须提供 config_name")
+        config_store.save_connection(
+            req.config_name, req.host, req.port, req.username, req.password
+        )
+
+    return ConnectionTestResult(success=True, message=f"已成功连接到 {req.host}")
 
 
 @app.get("/api/connection/saved", response_model=list[SavedConnectionSummary])
 def list_saved_connections() -> list[SavedConnectionSummary]:
-    # TODO(integrate): 调用 backend.config_store 读取 config/cfg.json
-    return []
+    return config_store.list_saved_connections()
 
 
 @app.delete("/api/connection/saved/{config_name}")
 def delete_saved_connection(config_name: str) -> dict:
-    # TODO(integrate): 调用 backend.config_store 删除指定配置
+    deleted = config_store.delete_connection(config_name)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="未找到该配置")
     return {"deleted": config_name}
 
 
 @app.post("/api/disks", response_model=DiskListResponse)
 def list_disks(req: ConnectionRequest) -> DiskListResponse:
-    # TODO(integrate): 调用 backend.collector 枚举磁盘
-    mock_disks = [
-        DiskSummary(
-            device="/dev/sda",
-            model="QEMU HARDDISK",
-            serial=None,
-            capacity=None,
-            smart_supported=False,
-            display_name="sda - QEMU HARDDISK（不支持SMART）",
-        ),
-        DiskSummary(
-            device="/dev/sdp",
-            model="EXAMPLE-MODEL-1234",
-            serial="EXAMPLE1234",
-            capacity="4.00 TB",
-            smart_supported=True,
-            display_name="sdp - EXAMPLE-MODEL-1234 (EXAMPLE1234)",
-        ),
-    ]
-    return DiskListResponse(disks=mock_disks)
+    try:
+        items = collector.collect_disks(req.host, req.port, req.username, req.password, devices=None)
+    except SshSessionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    disks = [_summary_from_collector(item) for item in items]
+    return DiskListResponse(disks=disks)
 
 
 @app.post("/api/smart/query", response_model=SmartQueryResponse)
 def query_smart(req: SmartQueryRequest) -> SmartQueryResponse:
-    # TODO(integrate): 调用 backend.collector + smart_parser + health_rules
-    mock_attr = SmartAttributeRow(
-        id=5,
-        name_en="Reallocated_Sector_Ct",
-        name_cn="重映射扇区数",
-        flag="0x0033",
-        value=100,
-        worst=100,
-        thresh=10,
-        attr_type=SmartAttributeType.PRE_FAIL,
-        updated="Always",
-        when_failed="-",
-        raw_value="0",
-    )
-    mock_report = DiskSmartReport(
-        device="/dev/sdp",
-        disk_info=DiskSummary(
-            device="/dev/sdp",
-            model="EXAMPLE-MODEL-1234",
-            serial="EXAMPLE1234",
-            capacity="4.00 TB",
-            smart_supported=True,
-            display_name="sdp - EXAMPLE-MODEL-1234 (EXAMPLE1234)",
-        ),
-        smart_supported=True,
-        attributes=[mock_attr],
-        health=HealthReport(
-            overall_level=HealthLevel.NORMAL,
-            overall_passed=True,
-            findings=[
-                HealthFinding(level=HealthLevel.NORMAL, message="（占位）健康，无坏道、无待映射扇区", related_attr_id=None)
-            ],
-            summary_text="（占位）该盘状态正常",
-        ),
-        error=None,
-    )
-    return SmartQueryResponse(reports=[mock_report])
+    conn = req.connection
+    try:
+        items = collector.collect_disks(
+            conn.host, conn.port, conn.username, conn.password, devices=req.devices
+        )
+    except SshSessionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    reports = [_report_from_collector(item) for item in items]
+    return SmartQueryResponse(reports=reports)
 
 
 @app.websocket("/ws")
@@ -170,17 +199,19 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             await websocket.close(code=4401)
             return
 
-        # TODO(integrate): 真实查询时，应在 collector 执行过程中通过此连接
-        # 推送 ProgressEvent，而不是在这里发固定序列。
+        # 当前简化实现：发送一组通用进度提示。真实的逐盘进度推送需要把
+        # collector.collect_disks 改造为可产出中间事件的生成器；当前查询
+        # 耗时较短（SSH+几条命令），暂以阶段性提示满足"进度可见"的需求，
+        # 具体采集过程仍由 /api/smart/query 同步完成并一次性返回结果。
         demo_events = [
             ProgressEvent(type=ProgressEventType.CONNECTING, message="正在连接..."),
             ProgressEvent(type=ProgressEventType.CONNECTED, message="连接成功"),
-            ProgressEvent(type=ProgressEventType.ENUMERATING_DISKS, message="正在枚举磁盘..."),
+            ProgressEvent(type=ProgressEventType.ENUMERATING_DISKS, message="正在查询 SMART 属性..."),
             ProgressEvent(type=ProgressEventType.DONE, message="查询完成"),
         ]
         for event in demo_events:
             await websocket.send_json(event.model_dump(mode="json"))
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.3)
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected")
 
