@@ -12,10 +12,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import sys
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend import collector, config_store
 from backend.health_rules import analyze_health
@@ -218,3 +222,49 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
 def generate_token() -> str:
     return secrets.token_urlsafe(24)
+
+
+def _frontend_dist_dir() -> Optional[Path]:
+    """定位前端静态资源目录。
+
+    两种运行形态：
+    - 源码直接运行（开发/测试）：项目根目录下的 frontend/dist。
+    - PyInstaller --onefile 打包后：资源被解压到 sys._MEIPASS 临时目录，
+      目录名对应 scripts/build.ps1 中 --add-data "...;frontend_dist"。
+    """
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "frontend_dist"
+        if bundled.exists():
+            return bundled
+
+    project_root = Path(__file__).resolve().parent.parent
+    dev_dist = project_root / "frontend" / "dist"
+    if dev_dist.exists():
+        return dev_dist
+
+    return None
+
+
+_DIST_DIR = _frontend_dist_dir()
+
+if _DIST_DIR is not None:
+    # 把构建产物中除 index.html 外的静态资源（JS/CSS/图片等）挂到 /assets 等路径下。
+    app.mount("/assets", StaticFiles(directory=str(_DIST_DIR / "assets")), name="frontend-assets")
+
+    @app.get("/", include_in_schema=False)
+    def serve_index() -> FileResponse:
+        return FileResponse(str(_DIST_DIR / "index.html"))
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa_fallback(full_path: str) -> FileResponse:
+        # 单页应用路由兜底：非 /api、/ws 的未知路径一律回退到 index.html，
+        # 具体文件（favicon.ico 等）若存在则直接返回。
+        if full_path.startswith("api/") or full_path == "ws":
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = _DIST_DIR / full_path
+        if candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(_DIST_DIR / "index.html"))
+else:
+    logger.warning("未找到前端构建产物 frontend/dist，桌面窗口将无法显示界面")

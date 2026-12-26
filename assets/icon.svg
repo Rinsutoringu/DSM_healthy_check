@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">群晖 SMART 健康检查</title>
+  <defs>
+    <linearGradient id="case" x2="0" y2="1">
+      <stop stop-color="#16805a"/>
+      <stop offset="1" stop-color="#0d6647"/>
+    </linearGradient>
+    <linearGradient id="platter" x2="0.8" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e8f9f1"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="8" width="192" height="232" rx="32" fill="url(#case)"/>
+  <circle cx="112" cy="100" r="72" fill="url(#platter)"/>
+  <path d="M60 100a52 52 0 0 1 52-52" stroke="#b5e7cf" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <circle cx="112" cy="100" r="24" fill="#0d6647"/>
+  <circle cx="112" cy="100" r="10" fill="#ffffff"/>
+  <circle cx="48" cy="208" r="8" fill="#8de6af"/>
+  <rect x="72" y="202" width="36" height="12" rx="6" fill="#e8f9f1"/>
+  <circle cx="184" cy="184" r="60" fill="#2f9e62" stroke="#ffffff" stroke-width="8"/>
+  <path d="m154 185 20 20 41-43" fill="none" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
