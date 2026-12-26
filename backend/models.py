@@ -55,12 +55,12 @@ class DiskSummary(BaseModel):
     """`ls /dev/sd? /dev/nvme?n1` + `smartctl -i` 得到的单块磁盘概要。"""
 
     device: str = Field(..., description="设备路径，例如 /dev/sdp")
-    model: Optional[str] = Field(None, description="型号，例如 EXAMPLE-MODEL-1234")
+    model: Optional[str] = Field(None, description="型号，例如 示例型号")
     serial: Optional[str] = Field(None, description="序列号")
     capacity: Optional[str] = Field(None, description="容量描述，例如 4.00 TB")
     smart_supported: bool = Field(..., description="该盘是否支持 SMART")
     display_name: str = Field(
-        ..., description="展示名，例如 'sdp - EXAMPLE-MODEL-1234 (EXAMPLE1234)'"
+        ..., description="展示名，例如 'sdX - 示例型号 (示例序列号)'"
     )
 
 
