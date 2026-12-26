@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import warnings
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,25 @@ from cryptography.fernet import Fernet, InvalidToken
 from .models import SavedConnectionSummary
 
 
-CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+def _app_root_dir() -> Path:
+    """Locate the directory the configuration should live next to.
+
+    - Running from a PyInstaller ``--onefile`` exe: ``sys.executable`` is the
+      exe itself (e.g. ``...\\dist\\DSM-Healthy-Check.exe``); its parent is the
+      folder the user actually sees and expects ``config/`` to appear in.
+      ``__file__`` would instead point inside the ``_MEIPASS`` temp extraction
+      directory, which is recreated (and can be cleaned up) on every launch -
+      saved connections would silently disappear between runs.
+    - Running from source (dev/test): ``sys.frozen`` is unset, so fall back to
+      the project root (two levels above this file, i.e. ``backend/..``).
+    """
+
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+CONFIG_DIR = _app_root_dir() / "config"
 CONFIG_PATH = CONFIG_DIR / "cfg.json"
 KEY_PATH = CONFIG_DIR / ".key"
 
