@@ -1,0 +1,19 @@
+:root { font-family: system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #1d2430; background: #f4f6f8; font-synthesis: none; }
+body { margin: 0; min-width: 1024px; background: #f4f6f8; }
+* { box-sizing: border-box; }
+.tech { font-family: "JetBrains Mono", Consolas, monospace; letter-spacing: .01em; }
+.app-shell { min-height: 100vh; background: #f4f6f8; }
+.topbar { height: 70px; border-bottom: 1px solid #e3e7ec; background: rgba(255,255,255,.88); backdrop-filter: blur(12px); position: sticky; top: 0; z-index: 10; }
+.main { max-width: 1440px; margin: 0 auto; padding: 28px 34px 60px; }
+.card { background: #fff; border: 1px solid #e3e7ec; border-radius: 12px; }
+.table-wrap { overflow: auto; border: 1px solid #e3e7ec; border-radius: 10px; }
+.table-wrap th { background: #f6f8fa; font-size: 12px; color: #5b6472; white-space: nowrap; }
+.table-wrap td { white-space: nowrap; }
+.empty-state { min-height: 116px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 1px dashed #d6dce3; border-radius: 10px; }
+.spin { animation: spin 1.2s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+[data-mantine-color-scheme="dark"], [data-mantine-color-scheme="dark"] body, [data-mantine-color-scheme="dark"] .app-shell { background: #121418; color: #e6e9ee; }
+[data-mantine-color-scheme="dark"] .topbar { background: rgba(28,32,38,.9); border-color: #2d333c; }
+[data-mantine-color-scheme="dark"] .card { background: #1c2026; border-color: #2d333c; }
+[data-mantine-color-scheme="dark"] .table-wrap { border-color: #2d333c; }
+[data-mantine-color-scheme="dark"] .table-wrap th { background: #242a32; color: #9aa4b2; }
